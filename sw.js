@@ -1,0 +1,37 @@
+const RELEASE = 'badfd68a6efae801832b';
+const ASSETS = ['./', './index.html', './manifest.webmanifest', './live-update.js', './icon-192.png', './icon-512.png'];
+const CACHE_PREFIX = 'spyder-net-pwa:' + self.registration.scope + ':';
+const CACHE = CACHE_PREFIX + RELEASE;
+const ENTRY = new URL('./index.html', self.registration.scope).href;
+
+self.addEventListener('install', event => {
+  const requests = ASSETS.map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(requests)));
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE).map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('message', event => {
+  if (event.data === 'ACTIVATE_UPDATE') event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET' || !request.url.startsWith(self.registration.scope)) return;
+
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    // The game reads opening mode from the URL; all modes use the same HTML.
+    const url = new URL(request.url);
+    const isEntry = request.mode === 'navigate' &&
+      (url.href.split('?')[0] === self.registration.scope || url.href.split('?')[0] === ENTRY);
+    const cached = await cache.match(isEntry ? ENTRY : request);
+    return cached || fetch(request);
+  })());
+});
