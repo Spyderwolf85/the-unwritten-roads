@@ -1,4 +1,4 @@
-const RELEASE = 'badfd68a6efae801832b';
+const RELEASE = '98b1100064891da78034';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './live-update.js', './icon-192.png', './icon-512.png'];
 const CACHE_PREFIX = 'spyder-net-pwa:' + self.registration.scope + ':';
 const CACHE = CACHE_PREFIX + RELEASE;

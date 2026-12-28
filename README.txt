@@ -1,4 +1,4 @@
-The Unwritten Roads | Spyder-Net Studios
+The Unwritten Roads | Spyder-Net Studios | PWA 6.2
 
 GitHub Pages deployment
 1. Use a public GitHub repository and push these files to main.
