@@ -11,6 +11,7 @@ import sys
 
 import bpy
 from mathutils import Vector
+from bpy_extras.object_utils import world_to_camera_view
 
 
 def aim(obj, point):
@@ -287,12 +288,23 @@ def build(output):
     scene.view_settings.look = 'AgX - Medium High Contrast'
     scene.view_settings.exposure = -0.83
     scene.render.engine = 'CYCLES'
-    scene.cycles.samples = 54
+    scene.cycles.samples = 44
     scene.cycles.adaptive_threshold = 0.035
     scene.cycles.use_denoising = False
     scene.render.resolution_x = 1280
     scene.render.resolution_y = 960
     scene.render.resolution_percentage = 100
+    bpy.context.view_layer.update()
+    # Fit the full silhouette regardless of lens and output aspect ratio.
+    bounds = [
+        world_to_camera_view(scene, cam, Vector((x, y, z)))
+        for x in (minimum.x, maximum.x)
+        for y in (minimum.y, maximum.y)
+        for z in (minimum.z, maximum.z + 0.035 * scale)
+    ]
+    extent = max(abs(coordinate[axis] - 0.5) for coordinate in bounds for axis in (0, 1))
+    data.lens *= min(1.0, 0.43 / extent)
+
     scene.render.image_settings.file_format = 'PNG'
     scene.render.filepath = '//Rookback-Cub-Hero.png'
 
