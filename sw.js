@@ -1,5 +1,5 @@
-const RELEASE = '98b1100064891da78034';
-const ASSETS = ['./', './index.html', './manifest.webmanifest', './live-update.js', './icon-192.png', './icon-512.png'];
+const RELEASE = 'c07798933c459ccc0767';
+const ASSETS = ['./', './index.html', './manifest.webmanifest', './live-update.js', './icon-192.png', './icon-512.png', './roads/scene3d.js', './rookback-renderer.js', './assets/rookback.glb'];
 const CACHE_PREFIX = 'spyder-net-pwa:' + self.registration.scope + ':';
 const CACHE = CACHE_PREFIX + RELEASE;
 const ENTRY = new URL('./index.html', self.registration.scope).href;
