@@ -22,6 +22,7 @@ function nearCompanion({x,y}){
 }
 let companion=nearCompanion(save.position),followTarget=companion;
 let lastPlayerMove=performance.now(), nextRoam=lastPlayerMove+1900;
+let nextPlay=lastPlayerMove+4600;
 let room=null;
 let mode='world', battle=null, contact=null, tick=0, hold=null, declined=null;
 function load() {
@@ -91,6 +92,8 @@ function move(dir){
   const x=old.x+dx,y=old.y+dy,ground=tile(x,y);
   lastPlayerMove=performance.now();
   nextRoam=lastPlayerMove+1850;
+  nextPlay=lastPlayerMove+4600;
+  if(companion.playing)companion={x:companion.x,y:companion.y};
   const atDoor=doorAt(x,y);
   if(atDoor&&entryAt(old.x,old.y)===atDoor){enterRoom(atDoor);return;}
   if(!passable(x,y,save)){
@@ -641,8 +644,17 @@ setInterval(()=>{
   if(document.hidden)return;
   if(mode==='world'&&!modalOpen()&&save.companion){
     const now=performance.now();
-    if(now-lastPlayerMove<1400||distance(companion,save.position)>2){
+    if(companion.playing){
+      if(now-companion.playing.started>2470){
+        companion={x:companion.x,y:companion.y};
+        nextRoam=now+650;
+      }
+    }else if(now-lastPlayerMove<1400||distance(companion,save.position)>2){
       advanceFollower();
+    }else if(save.companion==='rook'&&now>=nextPlay&&!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){
+      const free=adjacent(companion).find(point=>distance(point,save.position)>1&&companionCanRoam(point,save));
+      nextPlay=now+(free?10000:2300);
+      if(free)companion={x:companion.x,y:companion.y,playing:{...free,started:now}};
     }else if(now>=nextRoam){
       companion={...idleCompanionStep(companion,save),wandering:true};
       nextRoam=now+1050+Math.random()*650;
@@ -703,6 +715,7 @@ function leaveRoom(){
   followTarget=companion;
   lastPlayerMove=performance.now();
   nextRoam=lastPlayerMove+1900;
+  nextPlay=lastPlayerMove+4600;
   showWorld();
   syncHUD();
 }

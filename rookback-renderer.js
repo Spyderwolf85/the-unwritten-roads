@@ -22,6 +22,28 @@ function matrix([t, [x, y, z, w], [a, b, c]]) {
   ];
 }
 
+function rotate(base, axis, radians) {
+  const h=radians/2;
+  const [a,b,c,d]=base;
+  const [x,y,z]=axis.map(value=>value*Math.sin(h));
+  const w=Math.cos(h);
+  return [d*x+a*w+b*z-c*y,d*y-a*z+b*w+c*x,d*z+a*y-b*x+c*w,d*w-a*x-b*y-c*z];
+}
+
+function additiveLook(pose, ids, look, time) {
+  const cycle=time%7.4;
+  const turn=.52*Math.sin(cycle*Math.PI*2/7.4);
+  const blend=look.active??1;
+  const yaw=(turn*(1-(look.focus||0))+(look.yaw||0)*(look.focus||0))*blend;
+  const pitch=(.10*Math.sin(time*1.42)+.055*Math.sin(time*.60))*blend;
+  for (const [name,share] of [['Neck',.36],['Head',.64]]) {
+    const id=ids[name];
+    if(id<0)continue;
+    const base=rotate(pose[id][1],[0,1,0],yaw*share);
+    pose[id][1]=rotate(base,[1,0,0],pitch*share);
+  }
+}
+
 function sample(track, time) {
   const {times, values, size, step} = track;
   let lo = 0, hi = times.length - 1;
@@ -88,9 +110,13 @@ async function loadAsset() {
   const parts = await Promise.all(data.meshes.flatMap(mesh => mesh.primitives).map(async part => ({
     attributes: ['POSITION', 'NORMAL', 'TEXCOORD_0', 'JOINTS_0', 'WEIGHTS_0'].map(name => read(part.attributes[name])),
     indices: read(part.indices),
-    image: await bitmap(data.materials[part.material].pbrMetallicRoughness.baseColorTexture.index)
+    image: await bitmap(data.materials[part.material].pbrMetallicRoughness.baseColorTexture.index),
+    normal: data.materials[part.material].normalTexture?
+      await bitmap(data.materials[part.material].normalTexture.index):null,
+    roughness: data.materials[part.material].pbrMetallicRoughness.roughnessFactor??.8
   })));
-  return {nodes: data.nodes, parents, joints: skin.joints, binds, animations, parts};
+  const lookJoints=Object.fromEntries(['Neck','Head'].map(name=>[name,data.nodes.findIndex(node=>node.name===name)]));
+  return {nodes: data.nodes, parents, joints: skin.joints, binds, animations, parts, lookJoints};
 }
 
 const vertex = `
@@ -99,8 +125,10 @@ attribute vec2 aUV;
 attribute vec4 aJoints, aWeights;
 uniform mat4 uCamera, uModel, uBones[18];
 uniform bool uShadow;
+uniform float uFogScale;
 varying vec2 vUV;
-varying float vLight, vFog;
+varying float vFog;
+varying vec3 vNormal, vWorld;
 void main() {
   if (uShadow) {
     vUV = aPosition.xz / vec2(0.28, 0.36);
@@ -109,38 +137,64 @@ void main() {
   }
   mat4 skin = uBones[int(aJoints.x)]*aWeights.x + uBones[int(aJoints.y)]*aWeights.y +
     uBones[int(aJoints.z)]*aWeights.z + uBones[int(aJoints.w)]*aWeights.w;
-  vec3 n = normalize(mat3(uModel)*mat3(skin)*aNormal);
-  vLight = 0.54 + 0.46*max(0.0, dot(n, normalize(vec3(-0.65, 1.0, 0.42))));
+  vNormal = normalize(mat3(uModel)*mat3(skin)*aNormal);
   vUV = aUV;
-  gl_Position = uCamera*uModel*skin*vec4(aPosition, 1.0);
-  vFog = smoothstep(6.0, 25.0, gl_Position.w)*0.65;
+  vec4 vertex = uModel*skin*vec4(aPosition, 1.0);
+  vWorld = vertex.xyz;
+  gl_Position = uCamera*vertex;
+  vFog = smoothstep(6.0, 25.0, gl_Position.w)*0.65*uFogScale;
 }`;
-const fragment = `
+function fragment(normalMaps){
+  return `${normalMaps?'#extension GL_OES_standard_derivatives : enable':''}
 precision mediump float;
-uniform sampler2D uColor;
-uniform bool uShadow;
+uniform sampler2D uColor, uNormalMap;
 uniform vec3 uSky;
+uniform bool uShadow, uHasNormal;
+uniform float uRoughness;
 varying vec2 vUV;
-varying float vLight, vFog;
+varying float vFog;
+varying vec3 vNormal, vWorld;
 void main() {
   if(uShadow){
     float alpha = 0.29*(1.0-smoothstep(0.17,1.0,length(vUV)));
     gl_FragColor = vec4(0.09,0.10,0.08,alpha);
     return;
   }
-  gl_FragColor = vec4(mix(texture2D(uColor, vUV).rgb*vLight, uSky, vFog), 1.0);
+  vec3 n = normalize(vNormal);
+  ${normalMaps?`
+  if(uHasNormal){
+    vec3 dx=dFdx(vWorld), dy=dFdy(vWorld);
+    vec2 uvx=dFdx(vUV), uvy=dFdy(vUV);
+    vec3 tangent=cross(dy,n)*uvx.x+cross(n,dx)*uvy.x;
+    vec3 bitangent=cross(dy,n)*uvx.y+cross(n,dx)*uvy.y;
+    float norm=max(dot(tangent,tangent),dot(bitangent,bitangent));
+    vec3 tex=texture2D(uNormalMap,vUV).xyz*2.0-1.0;
+    if(norm>0.000001){
+      float scale=inversesqrt(norm);
+      n=normalize(tangent*tex.x*scale*.73+bitangent*tex.y*scale*.73+n*max(.35,tex.z));
+    }
+  }`:''}
+  vec3 light=normalize(vec3(-0.65,1.0,0.42));
+  float diffuse=0.49+0.51*max(0.0,dot(n,light));
+  float sheen=pow(max(0.0,dot(n,normalize(light+vec3(.19,.45,.87)))),10.0)*.115*(1.15-uRoughness);
+  vec3 base=texture2D(uColor,vUV).rgb;
+  gl_FragColor=vec4(mix(base*diffuse+sheen,uSky,vFog),1.0);
 }`;
+}
 
 export function createRookbackRenderer(gl, compile, invalidate) {
   let draw;
   loadAsset().then(asset => {
     const program = gl.createProgram();
     gl.attachShader(program, compile(gl.VERTEX_SHADER, vertex));
-    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment));
+    const normalMaps=Boolean(gl.getExtension('OES_standard_derivatives'));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment(normalMaps)));
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     const attributes = ['aPosition', 'aNormal', 'aUV', 'aJoints', 'aWeights'].map(name => gl.getAttribLocation(program, name));
-    const [camera, model, bones, sky, color, shadow] = ['uCamera', 'uModel', 'uBones[0]', 'uSky', 'uColor', 'uShadow'].map(name => gl.getUniformLocation(program, name));
+    const [camera, model, bones, sky, color, shadow, fog, normalMap, hasNormal, roughness] =
+      ['uCamera','uModel','uBones[0]','uSky','uColor','uShadow','uFogScale','uNormalMap','uHasNormal','uRoughness']
+        .map(name=>gl.getUniformLocation(program,name));
     function buffer(target, data) {
       const result = gl.createBuffer();
       gl.bindBuffer(target, result);
@@ -151,28 +205,35 @@ export function createRookbackRenderer(gl, compile, invalidate) {
       -.28,.002,-.36, -.28,.002,.36, .28,.002,-.36,
       .28,.002,-.36, -.28,.002,.36, .28,.002,.36
     ]));
-    const parts = asset.parts.map(({attributes, indices, image}) => {
-      const arrays = attributes.map(data => buffer(gl.ARRAY_BUFFER, new Float32Array(data)));
-      const elements = buffer(gl.ELEMENT_ARRAY_BUFFER, indices);
-      if (!(indices instanceof Uint16Array)) throw new Error('Unexpected Rookback index type');
-      const texture = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    function texture(image) {
+      const result=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,result);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
       gl.generateMipmap(gl.TEXTURE_2D);
-      return {arrays, elements, texture, count: indices.length};
+      return result;
+    }
+    const parts = asset.parts.map(part => {
+      const arrays=part.attributes.map(data=>buffer(gl.ARRAY_BUFFER,new Float32Array(data)));
+      const elements=buffer(gl.ELEMENT_ARRAY_BUFFER,part.indices);
+      if(!(part.indices instanceof Uint16Array))throw new Error('Unexpected Rookback index type');
+      return {arrays,elements,texture:texture(part.image),normal:normalMaps&&part.normal?texture(part.normal):null,
+        roughness:part.roughness,count:part.indices.length};
     });
-    draw = (actors, view, fogColor, time) => {
+    draw = (actors, view, fogColor, time, interior) => {
       gl.useProgram(program);
       gl.uniformMatrix4fv(camera, false, view);
       gl.uniform3fv(sky, fogColor);
+      gl.uniform1f(fog,interior?0:1);
       gl.activeTexture(gl.TEXTURE0);
       gl.uniform1i(color, 0);
-      for (const {transform: [x, y, z, yaw], clip, progress} of actors) {
-        const {tracks, duration} = asset.animations.get(clip);
+      gl.uniform1i(normalMap,1);
+      for (const {transform: [x, y, z, yaw], clip, progress, look} of actors) {
+        const {tracks, duration} = asset.animations.get(clip)??asset.animations.get('Idle');
         const local = asset.nodes.map(node => paths.map((path, i) => node[path] || defaults[i]));
         const poseTime = progress == null ? time%duration : progress*duration;
         tracks.forEach(track => { local[track.node][track.path] = sample(track, poseTime); });
+        if(look)additiveLook(local,asset.lookJoints,look,time);
         const global = [];
         function resolve(id) {
           if (id === undefined) return identity;
@@ -200,7 +261,12 @@ export function createRookbackRenderer(gl, compile, invalidate) {
             gl.enableVertexAttribArray(id);
             gl.vertexAttribPointer(id, [3,3,2,4,4][i], gl.FLOAT, false, 0, 0);
           });
-          gl.bindTexture(gl.TEXTURE_2D, part.texture);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D,part.texture);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D,part.normal);
+          gl.uniform1i(hasNormal,part.normal?1:0);
+          gl.uniform1f(roughness,part.roughness);
           gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.elements);
           gl.drawElements(gl.TRIANGLES, part.count, gl.UNSIGNED_SHORT, 0);
         }
@@ -211,6 +277,6 @@ export function createRookbackRenderer(gl, compile, invalidate) {
   }).catch(error => console.warn('Rookback model unavailable; using the original renderer', error));
   return {
     get ready() { return Boolean(draw); },
-    draw(actors, view, fogColor, time) { if (actors.length) draw?.(actors, view, fogColor, time); }
+    draw(actors, view, fogColor, time, interior) { if (actors.length) draw?.(actors, view, fogColor, time, interior); }
   };
 }
