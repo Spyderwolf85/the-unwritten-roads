@@ -98,13 +98,19 @@ attribute vec3 aPosition, aNormal;
 attribute vec2 aUV;
 attribute vec4 aJoints, aWeights;
 uniform mat4 uCamera, uModel, uBones[18];
+uniform bool uShadow;
 varying vec2 vUV;
 varying float vLight, vFog;
 void main() {
+  if (uShadow) {
+    vUV = aPosition.xz / vec2(0.28, 0.36);
+    gl_Position = uCamera*uModel*vec4(aPosition, 1.0);
+    return;
+  }
   mat4 skin = uBones[int(aJoints.x)]*aWeights.x + uBones[int(aJoints.y)]*aWeights.y +
     uBones[int(aJoints.z)]*aWeights.z + uBones[int(aJoints.w)]*aWeights.w;
   vec3 n = normalize(mat3(uModel)*mat3(skin)*aNormal);
-  vLight = 0.46 + 0.54*max(0.0, dot(n, normalize(vec3(-0.65, 1.0, 0.42))));
+  vLight = 0.54 + 0.46*max(0.0, dot(n, normalize(vec3(-0.65, 1.0, 0.42))));
   vUV = aUV;
   gl_Position = uCamera*uModel*skin*vec4(aPosition, 1.0);
   vFog = smoothstep(6.0, 25.0, gl_Position.w)*0.65;
@@ -112,10 +118,16 @@ void main() {
 const fragment = `
 precision mediump float;
 uniform sampler2D uColor;
+uniform bool uShadow;
 uniform vec3 uSky;
 varying vec2 vUV;
 varying float vLight, vFog;
 void main() {
+  if(uShadow){
+    float alpha = 0.29*(1.0-smoothstep(0.17,1.0,length(vUV)));
+    gl_FragColor = vec4(0.09,0.10,0.08,alpha);
+    return;
+  }
   gl_FragColor = vec4(mix(texture2D(uColor, vUV).rgb*vLight, uSky, vFog), 1.0);
 }`;
 
@@ -128,13 +140,17 @@ export function createRookbackRenderer(gl, compile, invalidate) {
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     const attributes = ['aPosition', 'aNormal', 'aUV', 'aJoints', 'aWeights'].map(name => gl.getAttribLocation(program, name));
-    const [camera, model, bones, sky, color] = ['uCamera', 'uModel', 'uBones[0]', 'uSky', 'uColor'].map(name => gl.getUniformLocation(program, name));
+    const [camera, model, bones, sky, color, shadow] = ['uCamera', 'uModel', 'uBones[0]', 'uSky', 'uColor', 'uShadow'].map(name => gl.getUniformLocation(program, name));
     function buffer(target, data) {
       const result = gl.createBuffer();
       gl.bindBuffer(target, result);
       gl.bufferData(target, data, gl.STATIC_DRAW);
       return result;
     }
+    const shadowVertices = buffer(gl.ARRAY_BUFFER,new Float32Array([
+      -.28,.002,-.36, -.28,.002,.36, .28,.002,-.36,
+      .28,.002,-.36, -.28,.002,.36, .28,.002,.36
+    ]));
     const parts = asset.parts.map(({attributes, indices, image}) => {
       const arrays = attributes.map(data => buffer(gl.ARRAY_BUFFER, new Float32Array(data)));
       const elements = buffer(gl.ELEMENT_ARRAY_BUFFER, indices);
@@ -166,6 +182,18 @@ export function createRookbackRenderer(gl, compile, invalidate) {
         gl.uniformMatrix4fv(bones, false, new Float32Array(transforms));
         const angle = yaw+Math.PI/2, s = Math.sin(angle)*1.52, c = Math.cos(angle)*1.52;
         gl.uniformMatrix4fv(model, false, new Float32Array([c,0,-s,0, 0,1.52,0,0, s,0,c,0, x,y,z,1]));
+        attributes.forEach(id=>gl.disableVertexAttribArray(id));
+        gl.enableVertexAttribArray(attributes[0]);
+        gl.bindBuffer(gl.ARRAY_BUFFER,shadowVertices);
+        gl.vertexAttribPointer(attributes[0],3,gl.FLOAT,false,0,0);
+        gl.uniform1i(shadow,1);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        gl.drawArrays(gl.TRIANGLES,0,6);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+        gl.uniform1i(shadow,0);
         for (const part of parts) {
           attributes.forEach((id, i) => {
             gl.bindBuffer(gl.ARRAY_BUFFER, part.arrays[i]);
@@ -176,6 +204,7 @@ export function createRookbackRenderer(gl, compile, invalidate) {
           gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.elements);
           gl.drawElements(gl.TRIANGLES, part.count, gl.UNSIGNED_SHORT, 0);
         }
+        attributes.forEach(id=>gl.disableVertexAttribArray(id));
       }
     };
     invalidate();
