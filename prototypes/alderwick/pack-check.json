@@ -1,0 +1,9 @@
+{
+  "folder": "alderwick-demo",
+  "required_files": ["index.html", "play.html", "serve.py", "src/rules.js", "vendor/three/LICENSE"],
+  "model": "assets/rookback.glb",
+  "standalone": "play.html",
+  "require_skin": true,
+  "clips": ["Idle", "Walk", "Bash", "Hit", "Brace"],
+  "limits": {"triangles": 20000, "texture_edge": 2048, "model_bytes": 6000000}
+}

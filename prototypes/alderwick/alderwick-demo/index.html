@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Alderwick Lane demo</title>
+<link rel="stylesheet" href="src/style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="loading">Loading Alderwick Lane…</div>
+<div id="hint" hidden></div>
+<div id="stick" hidden aria-label="Move"><i></i></div>
+<section id="battle" hidden>
+  <header>
+    <div class="bar" id="hp-player"></div>
+    <div class="bar" id="hp-rook"></div>
+    <div id="forecast"></div>
+    <div class="bar foe" id="hp-husk"></div>
+  </header>
+  <div id="markers"></div>
+  <div id="detail" hidden></div>
+  <div id="log" aria-live="polite"></div>
+  <div id="tray">
+    <div id="hand"></div>
+    <div id="commit">
+      <div class="slot" id="slot-player"></div>
+      <div class="slot" id="slot-companion"></div>
+      <button id="resolve"></button>
+    </div>
+  </div>
+</section>
+<div id="numbers"></div>
+<div id="result" hidden><h2></h2><p></p><button></button></div>
+<div id="rotate">Turn your phone sideways to play.</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
