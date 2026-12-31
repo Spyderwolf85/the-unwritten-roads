@@ -1,0 +1,2 @@
+# Spyder-Net Physics Lab v0.1
+Independent, dependency-free starter. No Hyper3D or paid APIs. SI units; Y up. Run `python3 -m unittest discover -s physics-lab/tests` from repository root. Open index.html in a browser for the bounce experiment. CPU baseline; GPU and Blender adapters are future work. Modules must remain portable across games. Roadmap: rigid bodies, jump, roll, tumble, buoyancy, fluids, wind, thermal fire/ice, creature integration. Do not merge into production until reviewed. Browser demo is illustrative, not a validated 3D solver.
