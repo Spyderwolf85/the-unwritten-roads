@@ -38,8 +38,8 @@ try:
         assert recovery['coins']==110 and recovery['companionHealth']==21
         # Exercise the new-level hook through a legitimate rematch.
         page.locator('#action-a').click()
-        page.get_by_role('button',name='Continue',exact=True).click()
-        page.get_by_role('button',name='Offer rematch').click()
+        page.locator('#action-a').click()
+        page.locator('#action-a').click()
         page.get_by_role('button',name='Accept duel').click()
         page.get_by_role('button',name='Companion skills').click()
         page.get_by_role('button',name='Boulder Guard · 1 energy').wait_for()
