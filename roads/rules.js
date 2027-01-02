@@ -1,12 +1,26 @@
 import {people} from 'roads/story.js';
 import {adjacent,distance,townFootprint} from 'roads/town.js';
+import {applyCompanionSkill,battleLoadout,nextEnemyDamage} from './companions/battle.mjs';
+import {awardCompanionLevels,companionProgress} from './companions/progress.mjs';
 
 export const companions = {
   rook: {name:'Rookback', hp:30, move:'Bash', damage:5, trait:'Burrows through soft earth', rescue:'Rookback braces the cracked span while the last ferry hands scramble to shore.'},
   silt: {name:'Siltfin', hp:27, move:'Tail Sweep', damage:5, trait:'Swims without gear', rescue:'Siltfin dives through the current and guides the trapped ferry hands to the steps.'},
+  emberfin: {name:'Emberfin Pup', hp:28, move:'Paw Strike', damage:4, trait:'Water / Fire / Ice · swims without gear', rescue:'Emberfin watches from the riverbank.'},
   kite: {name:'Kitehare', hp:25, move:'Swoop', damage:6, trait:'Glides across ravines', rescue:'Kitehare carries a rescue line across the broken span. The stranded ferry hands climb to safety.'},
 };
+export function companionFor(save){
+  const base=companions[save.companion];
+  if(!base)return null;
+  const progress=companionProgress(save);
+  if(save.companion==='emberfin'&&progress.stage==='adolescent')return {...base,name:'Emberfin Adolescent'};
+  return save.companion==='rook'&&progress.stage==='adult'
+    ? {...base,name:'Rookback Adult',hp:38,speed:68} : save.companion==='rook'
+      ? {...base,name:'Rookback Cub'} : base;
+}
+import {SPELL_CARDS,playElementalSpell} from './companions/spell-cards.mjs';
 export const cards = {
+  ...SPELL_CARDS,
   focus:{name:'Iron Resolve',type:'Spell',cost:1,text:'Give your companion Fierce. Its next strike deals +4.',status:'Fierce',turns:1},
   brace:{name:'Stone Ward',type:'Spell',cost:1,text:'Give your companion Braced for 2 rounds. Reduces incoming damage by 4.',status:'Braced',turns:2},
   moss:{name:'Moss Renewal',type:'Spell',cost:1,text:'Give your companion Regrowth. Heal 4 at the start of each of its next 2 turns.',status:'Regrowth',turns:2},
@@ -33,7 +47,7 @@ export const worldWidth=46;
 export const worldDepth=22;
 
 export function fresh(){
-  return {position:{...start},mapLayout:2,stage:'town',player:null,bridge:null,companion:null,deck:[...startingDeck],gear:null,wins:[],pending:null,complete:false,coins:50,playerHealth:30,companionHealth:null};
+  return {position:{...start},mapLayout:2,stage:'town',player:null,bridge:null,companion:null,deck:[...startingDeck],gear:null,wins:[],pending:null,complete:false,coins:50,playerHealth:30,companionHealth:null,companionProgress:{}};
 }
 export function reward(save,opponentId,cardId){
   const o=opponents.find(item=>item.id===opponentId);
@@ -43,6 +57,7 @@ export function reward(save,opponentId,cardId){
   save.wins.push(opponentId);
   save.coins=(save.coins??50)+20;
   save.pending=null;
+  awardCompanionLevels(save);
   return true;
 }
 function shuffle(array,rng){
@@ -53,9 +68,11 @@ function shuffle(array,rng){
   }
   return result;
 }
-export function duel(opponent,deck,companionId,rng=Math.random){
-  const data=companions[companionId];
-  const b={opponent,companionId,data,hp:data.hp,foe:opponent.hp,energy:3,struck:false,round:0,
+export function duel(opponent,deck,companionId,rng=Math.random,save=null){
+  const snapshot={companion:companionId,companionProgress:save?.companionProgress};
+  const data=companionFor(snapshot), progress=companionProgress(snapshot);
+  const skills=battleLoadout(companionId,progress);
+  const b={opponent,companionId,data,progress,skills,hp:data.hp,foe:opponent.hp,energy:3,struck:false,round:0,
     deck:shuffle(deck,rng),hand:[],discard:[],gear:{},foeGear:{},status:{},foeStatus:{},state:'playing'};
   draw(b,rng);
   return b;
@@ -98,6 +115,7 @@ export function playCard(b,index){
     return `${b.data.name} equips ${card.name}.`;
   }
   b.discard.push(id);
+  if(card.effect)return playElementalSpell(b,card);
   applySpell(card,card.target==='enemy'?b.foeStatus:b.status);
   return `${card.target==='enemy'?b.opponent.beast:b.data.name} gains ${card.status}${card.second?' and '+card.second:''}.`;
 }
@@ -111,12 +129,17 @@ export function strike(b){
   if(!b.foe)b.state='won';
   return `${b.data.name} uses ${b.data.move} for ${amount} damage.`;
 }
+export function useSkill(b,id){
+  return applyCompanionSkill(b,id,amount=>damage(amount,b.gear,b.status,b.foeGear,b.foeStatus));
+}
 export function intent(b){
   const id=b.opponent.deck[b.round%b.opponent.deck.length],card=cards[id];
   const foeGear={...b.foeGear},foeStatus={...b.foeStatus},status={...b.status};
   if(card.type==='Equipment')equip(id,foeGear);
   else applySpell(card,card.target==='enemy'?status:foeStatus);
-  return {card,foeGear,foeStatus,status,damage:damage(b.opponent.base,foeGear,foeStatus,b.gear,status)};
+  const attack=damage(b.opponent.base,foeGear,foeStatus,b.gear,status);
+  return {card,foeGear,foeStatus,status,attack,damage:nextEnemyDamage({status,foeStatus},attack),
+    skipped:Boolean(foeStatus.Frozen||foeStatus.Fear)};
 }
 function decay(status,keys){
   for(const key of keys)if(status[key] && --status[key]===0)delete status[key];
@@ -125,15 +148,24 @@ export function endTurn(b,rng=Math.random){
   if(b.state!=='playing')return null;
   decay(b.status,['Weakened']);
   decay(b.foeStatus,['Braced']);
+  if(b.foeStatus.Burning&&!b.foeStatus.Wet){
+    b.foe=Math.max(0,b.foe-2);
+    if(!b.foe){b.state='won';return `${b.opponent.beast} is overcome by the embers.`;}
+  }
   const move=intent(b);
-  b.foeGear=move.foeGear;
-  b.foeStatus=move.foeStatus;
-  b.status=move.status;
-  if(b.foeStatus.Regrowth)b.foe=Math.min(b.opponent.hp,b.foe+4);
+  if(!move.skipped){
+    b.foeGear=move.foeGear;
+    b.foeStatus=move.foeStatus;
+    b.status=move.status;
+  }
+  if(!move.skipped&&b.foeStatus.Regrowth)b.foe=Math.min(b.opponent.hp,b.foe+4);
+  const braced=b.status.BasaltBrace&&!move.skipped&&move.attack>0;
+  if(braced){delete b.status.BasaltBrace;b.status.Stoked=2;}
   b.hp=Math.max(0,b.hp-move.damage);
   delete b.foeStatus.Fierce;
-  decay(b.foeStatus,['Regrowth','Weakened']);
-  decay(b.status,['Braced','Fierce']);
+  decay(b.foeStatus,['Regrowth','Weakened','Wet','Burning','Fear','Frozen','OffBalance']);
+  decay(b.status,['Braced','Fierce','EarthWall','SteamVeil','Stoked']);
+  if(!move.skipped)delete b.status.BoulderGuard;
   if(!b.hp){
     b.state='lost';
     return `${b.opponent.beast} wins the duel.`;
@@ -146,7 +178,8 @@ export function endTurn(b,rng=Math.random){
   if(b.status.Regrowth)b.hp=Math.min(b.data.hp,b.hp+4);
   decay(b.status,['Regrowth']);
   draw(b,rng);
-  return `${b.opponent.beast} uses ${move.card.name} and strikes for ${move.damage}. Your turn.`;
+  return move.skipped?`${b.opponent.beast} loses its action. Your turn.`
+    : `${b.opponent.beast} uses ${move.card.name} and strikes for ${move.damage}. Your turn.`;
 }
 
 const alderwickHouses=new Set(['2,18','6,19','10,19','13,18']);
@@ -188,7 +221,7 @@ export function passable(x,y,save){
       people.some(person=>person.x===x&&person.y===y)||
       opponents.some(enemy=>enemy.x===x&&enemy.y===y))return false;
   if(t==='bridge')return save.stage==='trail'&&y===9;
-  if(t==='water')return save.stage==='trail'&&(save.companion==='silt'||gear==='swim');
+  if(t==='water')return save.stage==='trail'&&((save.companion==='silt'||save.companion==='emberfin')||gear==='swim');
   if(t==='gap')return save.companion==='kite'||gear==='fly';
   if(t==='burrow')return save.companion==='rook';
   if(t==='gate')return save.wins.length===opponents.length;

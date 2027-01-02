@@ -231,10 +231,62 @@ function kite(mesh,phase,glide=false){
     mesh.tri([-.39,.30,side*.20],[.32,glide?.31:.17,end],[-.20,glide?.25:.17,side*(glide?.62:.27)],'#d28d5d');
   }
 }
+function emberfin(mesh,phase){
+  mesh.ellipse(-.06,.29,0,.53,.233,.24,'#3c2923',12,6);
+  mesh.ellipse(.28,.40,0,.22,.24,.20,'#472e26',10,5,-.45);
+  mesh.ellipse(.43,.52,0,.21,.18,.18,'#62402e',11,5);
+  mesh.ellipse(.55,.47,0,.143,.085,.15,'#cdb28a',10,4);
+  mesh.ellipse(.67,.50,0,.051,.035,.068,'#27221f',8,4);
+  mesh.ellipse(.35,.344,0,.142,.15,.16,'#c1a681',9,4);
+  mesh.ellipse(-.55,.20,0,.32,.084,.128,'#332820',9,4,.17);
+  mesh.at(-.81,.15,0,phase*.38,()=>{
+    mesh.ellipse(-.05,.025,0,.18,.038,.166,'#403e39',7,4,-.15);
+  });
+  for(const d of [-1,1]){
+    mesh.ellipse(.35,.65,d*.138,.053,.058,.044,'#7a5137',7,4);
+    mesh.ellipse(.48,.553,d*.157,.022,.023,.016,'#a87337',7,4);
+    for(const x of [-.36,.30]){
+      const step=phase*d*Math.sign(x);
+      mesh.ellipse(x+step*.07,.094+Math.max(0,step)*.04,d*.185,.15,.08,.11,'#4c3028',8,4);
+    }
+    for(let i=0;i<5;i++){
+      const x=-.45+i*.164,y=.47+.014*i;
+      mesh.ellipse(x,y,d*.085,.119,.049,.101,'#4e4742',6,3,-.24);
+      mesh.ellipse(x-.061,y-.010,d*.162,.065,.015,.032,'#c65c31',5,3,-.22);
+    }
+  }
+}
+function adultRook(mesh,phase){
+  mesh.ellipse(0,.95,0,.42,.55,.39,'#544238',12,6,.14);
+  mesh.ellipse(.20,1.51,0,.30,.28,.28,'#624837',10,5);
+  mesh.ellipse(.44,1.46,0,.18,.13,.20,'#8f7052',9,4);
+  mesh.ellipse(.58,1.49,0,.065,.045,.085,'#2f2825',7,4);
+  mesh.ellipse(-.35,.47,0,.22,.36,.16,'#4f4e41',9,4,.55);
+  for(const d of [-1,1]){
+    mesh.ellipse(.079,1.69,d*.198,.085,.088,.065,'#72583c',9,4);
+    mesh.ellipse(.361,1.555,d*.209,.025,.028,.019,'#7d5a3b',6,3);
+    mesh.ellipse(.024,.44,d*.20,.21,.37,.18,'#574335',10,5);
+    mesh.ellipse(.13,.112,d*.21,.245,.101,.168,'#41352c',9,5);
+    const swing=phase*d*.09;
+    mesh.ellipse(.12+swing,.91,d*.409,.18,.34,.165,'#695142',10,5,.08);
+    mesh.ellipse(.19+swing,.59,d*.44,.148,.19,.13,'#504035',9,5,-.18);
+    for(let i=0;i<4;i++){
+      mesh.ellipse(-.25,.73+i*.171,d*.19,.195,.080,.175,'#595c4e',7,3,-.42);
+      mesh.ellipse(.095,.80+i*.122,d*.49,.154,.067,.109,'#5c5d52',7,3,-.25);
+      if(i%2===0)mesh.ellipse(-.24,.79+i*.171,d*.20,.118,.033,.106,'#647346',7,3,-.42);
+    }
+  }
+  mesh.ellipse(.133,1.72,0,.245,.064,.241,'#666b59',8,4,-.24);
+}
 function animal(mesh,id,gear,phase=0,variant,glide=false,animation){
   const detailed=id==='rook'&&!variant&&rookbackRenderer?.ready;
   if(!detailed)groundShadow(mesh,id==='rook'?.57:.45);
-  if(id==='silt')silt(mesh,phase);
+  if(id==='emberfin'||id==='emberfin-adolescent'){
+    if(id==='emberfin-adolescent')emberfin(mesh,phase);
+    else emberfin(mesh,phase);
+  }
+  else if(id==='rook-adult')adultRook(mesh,phase);
+  else if(id==='silt')silt(mesh,phase);
   else if(id==='kite')kite(mesh,phase,glide);
   else if(detailed){
     mesh.rookbacks.push({transform:mesh.transform, clip:animation?.clip||'Idle', progress:animation?.progress, look:animation?.look});
@@ -242,7 +294,7 @@ function animal(mesh,id,gear,phase=0,variant,glide=false,animation){
   equipment(mesh,id,gear,detailed);
 }
 function equipment(mesh,id,gear={},bakedArmor=false){
-  const height=id==='rook'?.76:id==='silt'?.60:.64;
+  const height=id==='rook-adult'?1.20:id==='rook'?.76:id==='silt'?.60:.64;
   if(gear.Armor&&!bakedArmor){
     mesh.ellipse(-.06,height,0,.292,.073,.29,'#9b9d91',9,4);
     mesh.box(-.16,height+.016,0,.082,.070,.57,'#6c5a47');
@@ -759,7 +811,7 @@ function frame(canvas,state,time,draw){
     if(save.companion==='rook'&&!reducedMotion()){
       state.look=companionLook(state.fx,state.fz,followerYaw,state.x,state.z,advancing||Boolean(activity),state.look);
     }
-    if(save.companion)m.at(state.fx,companionHeight,state.fz,followerYaw,()=>animal(m,save.companion,travel,
+    if(save.companion)m.at(state.fx,companionHeight,state.fz,followerYaw,()=>animal(m,save.companion==='rook'&&save.companionProgress?.rook?.stage==='adult'?'rook-adult':save.companion==='emberfin'&&save.companionProgress?.emberfin?.stage==='adolescent'?'emberfin-adolescent':save.companion,travel,
       followerPhase,null,companionHeight>.1,{clip:activity?'PebblePlay':advancing?'Run':companion.wandering?'Sniff':'Idle',
         progress:playProgress,look:reducedMotion()||activity?null:state.look}));
     const damaged=save.stage==='trail',open=save.wins.length===3,key=`${open}/${damaged}`;
@@ -814,11 +866,34 @@ export function arena(canvas,opponent,round,companion,gear,foeGear,cue){
     if(!canvas.isConnected)return;
     const step=duration?Math.min(1,(time-start)/duration):1;
     const swing=Math.sin(Math.PI*step);
-    const self=cue==='strike'?swing:0, foe=cue==='counter'?swing:0;
+    const skill=cue?.kind==='skill'?cue.move:null;
+    const self=cue==='strike'?swing:skill?.origin?.kind==='body'&&skill.damage?swing*.50:0, foe=cue==='counter'?swing:0;
     const m=new Mesh();
     m.at(-1.44+self*.67-foe*.15,self*.13,.26,0,()=>animal(m,companion,gear,self,undefined,false,
       self>0?{clip:'Run',progress:step}:undefined));
     m.at(1.44-foe*.64+self*.15,foe*.13,-.23,Math.PI,()=>animal(m,'rook',foeGear,foe,[tint(opponent.palette[0],1.20),tint(opponent.palette[1],1.18)]));
+    if(skill&&step<1){
+      const mature=companion==='rook-adult';
+      const castY=skill.origin.kind==='mouth'?(mature?1.49:.48):mature?.92:.45;
+      const castX=skill.origin.kind==='mouth'?-1.44+.47:-1.44+.18;
+      const kind=skill.id;
+      const fire=['fireball','emberSpit','volcanicBreath'].includes(kind);
+      const water=['waterJet','waterCannon','glacialBeam'].includes(kind);
+      const tintColor=fire?'#ee7938':water?'#79cbe3':'#cab989';
+      if(skill.origin.kind!=='body'){
+        const travel=Math.max(0,(step-.22)/.78);
+        const center=castX+travel*(1.29-castX);
+        m.ellipse(center,castY+( .46-castY)*travel,.26-travel*.47,
+          .12+swing*.065,.10+swing*.06,.11+swing*.05,tintColor,10,5);
+      }
+      if(kind==='earthWall')for(const [x,z] of [[-.77,.26],[-1.44,.76],[-1.44,-.25]]){
+        const h=Math.max(.03,.63*swing);
+        m.box(x,h*.5,z,x===-.77?.12:.66,h,x===-.77?.95:.12,'#757667');
+      }
+      if(['boulderGuard','basaltBrace','steamVeil'].includes(kind)){
+        m.ellipse(-1.44,castY,.26,.64,.22+swing*.44,.56,tintColor,10,5);
+      }
+    }
     if(cue==='spell'&&step<1){
       const r=.58+swing*.13;
       for(let i=0;i<9;i++){
@@ -844,7 +919,7 @@ export function portrait(canvas,id){
   if(staticScene(canvas,draw=>{
     const m=new Mesh();
     m.at(0,0,0,-.27,()=>animal(m,id,{}));
-    draw(canvas,portraitGround,m,[2.32,1.5,2.3],[0,id==='kite'?.51:.42,0],0);
+    draw(canvas,portraitGround,m,[2.32,id==='rook-adult'?2.15:1.5,2.55],[0,id==='rook-adult'?.98:id==='kite'?.51:.42,0],0);
   }))return;
   fallback.creature(canvas.getContext('2d'),id,4,2);
 }
