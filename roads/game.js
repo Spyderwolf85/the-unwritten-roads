@@ -23,8 +23,11 @@ style.textContent=`
 `;
 document.head.append(style);
 
-const openingRun=new URLSearchParams(window.location.search).get('opening');
-const storageKey='visual4-'+(openingRun==='2'?'unwritten-roads-bridge-opening-v1':
+const urlOptions=new URLSearchParams(window.location.search);
+const openingRun=urlOptions.get('opening');
+const reviewSlot=urlOptions.has('private-evolution')&&['rook','emberfin'].includes(urlOptions.get('preview-slot'))
+  ?urlOptions.get('preview-slot'):null;
+const storageKey=reviewSlot?`spyder-net-private-review:${reviewSlot}`:'visual4-'+(openingRun==='2'?'unwritten-roads-bridge-opening-v1':
   openingRun==='1'?'unwritten-roads-alderwick-opening-v1':'unwritten-roads-honey-pot-v1');
 const byId=id=>document.getElementById(id);
 const field=byId('field'), encounter=byId('encounter'), controls=byId('controls');
