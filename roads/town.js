@@ -1,3 +1,4 @@
+import {SPELL_STOCK} from './companions/spell-cards.mjs';
 // Alderwick's exterior doors and interior collision share this data.
 export const buildings = [
   {id:'home', name:'Market House', x:2, y:10, color:'#865743', room:'Two bedrooms and a shared sitting room'},
@@ -12,7 +13,7 @@ export const townFootprint = (x,y) => buildings.some(b=>b.y===y&&Math.abs(b.x-x)
 
 export const entry = {x:4,y:6};
 export const interiorExit = {x:4,y:7};
-export const shopStock = {fury:22, renewal:18, shield:16, claws:24};
+export const shopStock = {fury:22, renewal:18, shield:16, claws:24,...SPELL_STOCK};
 export const maxPlayerHealth = 30;
 
 export const plans = {

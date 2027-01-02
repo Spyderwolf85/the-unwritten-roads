@@ -1,11 +1,33 @@
-import {cards, companions, opponents, start, gate, town, tile, passable, fresh, reward, duel, playCard, strike, intent, endTurn, challengerAt, companionStep, companionCanRoam, idleCompanionStep, migratePosition} from 'roads/rules.js';
+import {cards, companions, opponents, start, gate, town, tile, passable, fresh, reward, duel, playCard, strike, useSkill, companionFor, intent, endTurn, challengerAt, companionStep, companionCanRoam, idleCompanionStep, migratePosition} from 'roads/rules.js';
 import {overworld, arena, bridgeScene, portrait as drawPortrait,townInterior,resetWorldCamera} from 'roads/scene3d.js';
 import {adjacent,distance,doorAt,entryAt,entry,interiorExit,interiorPassable,interiorTile,shopStock,maxPlayerHealth,migrateTownState,nextCompanionStep} from 'roads/town.js';
 import {alderwick, people, ceremonySite, story, currentBeat} from 'roads/story.js';
 import {avatars,rescueActions,normalizeName,validPlayer,advanceBridge,restoreBridge} from 'roads/opening.js';
 
-const openingRun=new URLSearchParams(window.location.search).get('opening');
-const storageKey='visual4-'+(openingRun==='2'?'unwritten-roads-bridge-opening-v1':
+import {awardCompanionLevels,companionProgress,migrateCompanionProgress,companionEvolution} from './companions/progress.mjs';
+import {showEvolution} from './companions/evolution-ui.mjs';
+const style=document.createElement('style');
+style.textContent=`
+  .companion-skills{display:flex;gap:.4rem;flex-wrap:wrap;margin:.5rem 0}
+  .companion-skills button{font-size:.86rem;min-height:42px}
+  .companion-skills[hidden]{display:none}
+  .evolution-stage{position:relative;aspect-ratio:16/9;min-height:145px;background:#202b21;overflow:hidden}
+  .evolution-stage canvas{width:100%;height:100%;display:block}
+  .evolution-stage canvas[hidden]{display:none}
+  .evolution-aura{position:absolute;inset:0;opacity:0;pointer-events:none;background:radial-gradient(ellipse,#e6ffcbaa,transparent 72%)}
+  .evolution-cocoon{position:absolute;left:50%;top:57%;width:29%;aspect-ratio:1;border-radius:47% 53% 49% 51%;background:repeating-conic-gradient(from 24deg,#4d5045 0deg 13deg,#252820 14deg 15deg,#696958 15deg 34deg);box-shadow:inset 0 0 17px #20291d,0 0 24px #e0de9385;pointer-events:none}
+  .evolution-scene .intro-art{filter:brightness(1);transform:scale(var(--evolution-scale,1));transform-origin:center 70%}
+  .evolution-scene .evolution-flash{filter:grayscale(1) brightness(3.6) contrast(.63)}
+  .companion-roster{display:grid;gap:.55rem;padding-top:.6rem}
+  .companion-roster[hidden]{display:none}
+`;
+document.head.append(style);
+
+const urlOptions=new URLSearchParams(window.location.search);
+const openingRun=urlOptions.get('opening');
+const reviewSlot=urlOptions.has('private-evolution')&&['rook','emberfin'].includes(urlOptions.get('preview-slot'))
+  ?urlOptions.get('preview-slot'):null;
+const storageKey=reviewSlot?`spyder-net-private-review:${reviewSlot}`:'visual4-'+(openingRun==='2'?'unwritten-roads-bridge-opening-v1':
   openingRun==='1'?'unwritten-roads-alderwick-opening-v1':'unwritten-roads-honey-pot-v1');
 const byId=id=>document.getElementById(id);
 const field=byId('field'), encounter=byId('encounter'), controls=byId('controls');
@@ -39,13 +61,14 @@ function load() {
       if(!validPlayer(value.player))value.player=null;
       value.bridge=restoreBridge(value.bridge);
       migrateTownState(value);
-      return value;
+      return migrateCompanionProgress(value);
     }
   } catch {}
   return fresh();
 }
-function store() {
-  try {localStorage.setItem(storageKey,JSON.stringify(save));} catch {}
+function store(requireWrite=false) {
+  try {localStorage.setItem(storageKey,JSON.stringify(save));}
+  catch(error){if(requireWrite)throw error;}
 }
 function playerName(){return save.player?.name||'Rowan';}
 function personal(text){return text.replace(/\bRowan(?: Fell)?\b/g,()=>playerName());}
@@ -61,7 +84,9 @@ function renderWorld(){
   overworld(field,save,companion,tick);
   const {x,y}=save.position;
   locationLabel.textContent=x>=33?'Honey Pot':x>=31?'East Watchtower':x>=18?'Alderwood':x>=13&&y<=9?'River Gate':alderwick;
-  progress.textContent=save.complete?'Chapter One complete':save.stage==='trail'?`Wardens ${save.wins.length} / 3`:'Chapter One';
+  progress.textContent=save.companion
+    ? `${companionFor(save).name} · Lv. ${companionProgress(save).level} · Wardens ${save.wins.length}/3`
+    : 'Chapter One';
   storyHud();
   const entrance=entryAt(x,y);
   byId('door-hint').textContent=entrance?`${entrance.name} · Walk through the door or press A`:'';
@@ -80,6 +105,31 @@ function showWorld(text){
   controls.hidden=false;
   if(text)tell(text);
   renderWorld();
+}
+function offerEvolution(){
+  if(mode!=='world'||save.pending)return false;
+  const evo=companionEvolution(save,()=>store(true));
+  if(evo?.phase!=='offered')return false;
+  stopHold();
+  field.hidden=true;
+  controls.hidden=true;
+  mode='evolution';
+  const species=save.companion==='rook'?'Rookback':'Emberfin';
+  locationLabel.textContent=species+' Evolution';
+  const oldHp=companionFor(save).hp;
+  showEvolution(encounter,evo,{species:save.companion,portrait:drawPortrait,done:outcome=>{
+    if(outcome==='evolved'&&Number.isFinite(save.companionHealth)){
+      save.companionHealth=Math.min(companionFor(save).hp,
+        Math.max(1,Math.round(save.companionHealth*companionFor(save).hp/oldHp)));
+      store();
+    }
+    showWorld(outcome==='evolved'?`${species} evolved into ${species==='Rookback'?'his adult':'her adolescent'} form.`
+      : outcome==='suspended'?`${species} is ready when you are. The evolution offer is still open.`
+      : outcome==='save-error'?'The save could not be written. Your companion kept the previous form.'
+      : `${species} stays ${species==='Rookback'?'a cub':'a pup'}. The evolution choice returns at the next level.`);
+    if(outcome==='suspended'||outcome==='save-error')offerEvolution();
+  },focusBack:()=>interactButton.focus({preventScroll:true})});
+  return true;
 }
 function near(point){
   return Math.abs(save.position.x-point.x)+Math.abs(save.position.y-point.y)<=1;
@@ -121,7 +171,7 @@ function move(dir){
   const challenger=challengerAt(save.position,save);
   if(challenger&&challenger.id!==declined){challenge(challenger,true);return;}
   if(!challenger)declined=null;
-  if(ground==='water')tell(save.companion==='silt'?'Siltfin guides you across the river.':`${companions[save.companion].name} swims with the Reed Snorkel.`);
+  if(ground==='water')tell(['silt','emberfin'].includes(save.companion)?`${companionFor(save).name} guides you across the river.`:`${companions[save.companion].name} swims with the Reed Snorkel.`);
   if(ground==='gap')tell(save.companion==='kite'?'Kitehare glides over the ravine.':`${companions[save.companion].name} clears the ravine with the Skyframe.`);
   if(ground==='burrow')tell('Rookback digs through the soft bank and clears a passage.');
   if(x===gate.x&&y===gate.y)tell('The east road is open. Honey Pot is ahead.');
@@ -186,7 +236,8 @@ function finishGame(){
   field.hidden=false;
   controls.hidden=true;
   encounter.hidden=false;
-  encounter.innerHTML='<section class="reward"><h2>Honey Pot</h2><p>Elin hands you a card that smells faintly of beeswax. Your sister has drawn the river gate again. This time there’s a second door beneath it.</p><p><strong>Chapter One complete.</strong> Your companion and claimed cards are saved in this browser.</p></section>';
+  encounter.innerHTML='<section class="reward"><h2>Honey Pot</h2><p>Elin hands you a card that smells faintly of beeswax. Your sister has drawn the river gate again. This time there’s a second door beneath it.</p><p><strong>Chapter One complete.</strong> Your companion and claimed cards are saved in this browser.</p><button type="button" class="basic" id="keep-exploring">Keep exploring</button></section>';
+  byId('keep-exploring').onclick=()=>{showWorld('You can still explore and rematch the Wardens.');offerEvolution();};
   renderWorld();
   tell('Rowan tucks the card away. The rest of the trail will have to wait.');
 }
@@ -204,7 +255,7 @@ function challenge(opponent,automatic=false){
   };
   encounter.innerHTML=`<section class="reward"><h2>${opponent.name}, ${opponent.rank}</h2>
     <blockquote class="challenge-quote">“${html(personal(lines[opponent.id]))}”</blockquote>
-    <p>Win and choose one card from ${opponent.beast}’s deck.</p>
+    <p>${save.wins.includes(opponent.id)?'Win the rematch to gain one companion level. Claimed cards stay claimed.':`Win and choose one card from ${opponent.beast}’s deck.`}</p>
     <div class="card-list">${opponent.deck.map(id=>cardMarkup(id,{},true)).join('')}</div>
     <div class="battle-buttons"><button class="end" id="fight" type="button">Accept duel</button><button class="basic" id="leave" type="button">Back away</button></div></section>`;
   byId('fight').onclick=()=>startDuel(opponent);
@@ -228,7 +279,7 @@ function interact(){
   if(opponent){
     if(save.wins.includes(opponent.id)){
       const line=opponent.id==='ford'?'Your sister headed east toward Honey Pot. Ask for Elin at the market.':'You earned my card. The rest of the road is yours to walk.';
-      speak(opponent,[line]);
+      speak(opponent,[line,'If you want more training, we can duel again.'], 'Offer rematch',()=>challenge(opponent));
     }else challenge(opponent);
     return;
   }
@@ -240,7 +291,9 @@ function interact(){
 }
 function startDuel(opponent) {
   mode='battle';
-  battle=duel(opponent,save.deck,save.companion);
+  battle=duel(opponent,save.deck,save.companion,Math.random,save);
+  battle.rematch=save.wins.includes(opponent.id);
+  skillsOpen=false;
   battle.hp=Math.min(battle.data.hp,save.companionHealth??battle.data.hp);
   field.hidden=true;
   controls.hidden=true;
@@ -252,7 +305,7 @@ function cardMarkup(id,attrs={},display=false) {
   const card=cards[id], cls=card.type==='Equipment'?' equip':'';
   const mark=card.type==='Spell'?({'Fierce':'✦','Braced':'⬢','Regrowth':'✿','Weakened':'◈'}[card.status]||'✧'):
     ({Shield:'⬟',Armor:'▥',Weapon:'⭒',Travel:card.travel==='fly'?'⟐':'≋'}[card.slot]||'◇');
-  const detail=card.type==='Spell'?(card.second?`${card.status} + ${card.second}`:`${card.status} · ${card.turns} ${card.turns===1?'round':'rounds'}`):
+  const detail=card.type==='Spell'?(card.effect|| (card.second?`${card.status} + ${card.second}`:`${card.status} · ${card.turns} ${card.turns===1?'round':'rounds'}`)):
     `${card.slot}${card.travel?` / ${card.travel==='fly'?'Glide':'Swim'}`:''}`;
   const tags=`<small class="card-kind">${card.type}<b>${card.cost} EN</b></small>
     <div class="card-heading"><i aria-hidden="true">${mark}</i><strong>${card.name}</strong></div>
@@ -265,6 +318,7 @@ function statusLine(status,gear){
     ...Object.values(gear).map(id=>cards[id].name)];
   return items.join(' · ')||'Ready';
 }
+let skillsOpen=false;
 function renderBattle(text,cue){
   const move=intent(battle);
   encounter.innerHTML=`
@@ -273,15 +327,27 @@ function renderBattle(text,cue){
       <div><strong>${battle.data.name}</strong>${battle.hp}/${battle.data.hp} HP<div class="health"><span style="width:${battle.hp/battle.data.hp*100}%"></span></div><span class="statuses">${statusLine(battle.status,battle.gear)}</span></div>
       <div><strong>${battle.opponent.beast}</strong>${battle.foe}/${battle.opponent.hp} HP<div class="health"><span style="width:${battle.foe/battle.opponent.hp*100}%"></span></div><span class="statuses">${statusLine(battle.foeStatus,battle.foeGear)}</span></div>
     </div>
-    <p class="turn">${battle.energy} / 3 energy · Next: ${move.card.name}, then a ${move.damage}-damage strike</p>
+    <p class="turn">${battle.energy} / 3 energy · Next: ${move.skipped?'the rival loses its action':move.card.name+', then a '+move.damage+'-damage strike'}</p>
     <div class="card-list">${battle.hand.map((id,i)=>cardMarkup(id,{data:`data-hand="${i}"`,disabled:cards[id].cost>battle.energy})).join('')}</div>
+    ${battle.skills.length?`<button type="button" class="basic" data-skills aria-expanded="${skillsOpen}">Companion skills</button>
+      <div class="companion-skills" ${skillsOpen?'':'hidden'}>${battle.skills.map(move=>
+        `<button class="basic" type="button" data-skill="${move.id}" title="${html(move.text)}" ${move.locked||battle.struck||battle.energy<move.cost?'disabled':''}>
+          ${move.name} · ${move.locked?'Lv. 6':move.cost+' energy'}</button>`).join('')}</div>`:''}
     <div class="battle-buttons"><button type="button" class="basic" data-strike ${battle.struck||!battle.energy?'disabled':''}>${battle.data.move} · 1 energy</button><button type="button" class="end" data-end>End turn</button></div>`;
-  arena(byId('arena'),battle.opponent,battle.round,battle.companionId,battle.gear,battle.foeGear,cue);
+  arena(byId('arena'),battle.opponent,battle.round,battle.progress.stage==='adult'?'rook-adult':battle.progress.stage==='adolescent'?'emberfin-adolescent':battle.companionId,battle.gear,battle.foeGear,cue);
   if(text)tell(text);
 }
 function advance(text,cue) {
   if(!text)return;
   if(battle.state==='won'){
+    if(battle.rematch){
+      save.companionHealth=battle.hp;
+      awardCompanionLevels(save,true);
+      store();
+      showWorld(`${companionFor(save).name} gained one level from the rematch.`);
+      offerEvolution();
+      return;
+    }
     save.pending=battle.opponent.id;
     save.companionHealth=battle.hp;
     store();
@@ -331,6 +397,7 @@ encounter.addEventListener('click',event=>{
     showIntro(button.dataset.bridge);
   } else if(mode==='bridge'&&save.bridge.beat==='choose'&&Object.hasOwn(companions,button.dataset.companion)){
     save.companion=button.dataset.companion;
+    migrateCompanionProgress(save);
     save.stage='rescue';
     store();
     showRescue();
@@ -340,7 +407,12 @@ encounter.addEventListener('click',event=>{
       const cue=cards[battle.hand[index]]?.type==='Spell'?'spell':null;
       advance(playCard(battle,index),cue);
     }
-    else if(button.hasAttribute('data-strike'))advance(strike(battle),'strike');
+    else if(button.hasAttribute('data-skills')){
+      skillsOpen=!skillsOpen;renderBattle();encounter.querySelector('[data-skills]').focus();
+    }else if(button.hasAttribute('data-skill')){
+      const result=useSkill(battle,button.dataset.skill);
+      if(result)advance(result,{kind:'skill',move:battle.lastSkill});
+    }else if(button.hasAttribute('data-strike'))advance(strike(battle),'strike');
     else if(button.hasAttribute('data-end'))advance(endTurn(battle),'counter');
   } else if(mode==='reward'&&button.hasAttribute('data-reward')){
     const id=button.dataset.reward;
@@ -349,6 +421,7 @@ encounter.addEventListener('click',event=>{
     const won=contact.id;
     const hint=won==='ford'?'Orin says your sister headed for Honey Pot. Ask for Elin.':won==='kiln'?'Mara opens the first stretch of woodland trail.':'The east watchtower opens the road to Honey Pot.';
     showWorld(`${cards[id].name} added to your deck. You earned 20 coins. ${hint}`);
+    offerEvolution();
   }
 });
 for(const button of controls.querySelectorAll('[data-dir]')) {
@@ -485,10 +558,10 @@ function showIntro(cue){
   }else{
     title='Choose your companion';
     copy='<p>The three starters help bring the ferry hands to safety. Tamsin frees the ferry beast. With the danger past, the starters turn back toward you.</p>';
-    choices='<p class="touch-hint">Tap a companion to inspect it.</p><div class="companion-tabs"><button data-inspect="rook">Rookback</button><button data-inspect="silt">Siltfin</button><button data-inspect="kite">Kitehare</button></div><div id="touch-choice" aria-live="polite"></div>';
+    choices='<p class="touch-hint">Tap a companion to inspect it.</p><div class="companion-tabs"><button data-inspect="rook">Rookback</button><button data-inspect="silt">Siltfin</button><button data-inspect="kite">Kitehare</button><button data-inspect="emberfin">Emberfin Pup</button></div><div id="touch-choice" aria-live="polite"></div>';
     tell(rescueActions[cue]?.outcome||'Choose the companion who will travel with you.');
   }
-  objective.textContent=beat==='choose'?'Choose one of the three starters.':beat==='rescue'?'Complete all three rescue tasks.':'Follow the bridge ceremony.';
+  objective.textContent=beat==='choose'?'Choose your traveling companion.':beat==='rescue'?'Complete all three rescue tasks.':'Follow the bridge ceremony.';
   const image=canvas;
   encounter.innerHTML=`<section class="story bridge-story ${beat==='choose'?'choosing':'cinematic'}">${image}<div class="bridge-caption"><h2>${title}</h2>${copy}${choices}</div></section>`;
   bridgeScene(byId('bridge-scene'),beat,done,cue,save.player.avatar);
@@ -506,7 +579,7 @@ function showIntro(cue){
       const nearest=targets.map(t=>({...t,d:Math.hypot((t.x-x)*r.width,(t.y-y)*r.height)})).sort((a,b)=>a.d-b.d)[0];
       if(nearest&&nearest.d<r.width*.20)inspect(nearest.id);
     });
-    view.addEventListener('keydown',e=>{const id=({'1':'rook','2':'silt','3':'kite'})[e.key];if(id)inspect(id);});
+    view.addEventListener('keydown',e=>{const id=({'1':'rook','2':'silt','3':'kite','4':'emberfin'})[e.key];if(id)inspect(id);});
   }
   if(finalRescue){bridgeTimer=setTimeout(()=>{if(mode==='bridge')showIntro();},4200);return;}
   if(beat!=='choose'){
@@ -528,11 +601,11 @@ function showRescue(){
   locationLabel.textContent='The bridge rescue';
   progress.textContent='Chapter One';
   storyHud();
-  const chosen=companions[save.companion];
+  const chosen=companionFor(save);
   encounter.innerHTML=`<section class="story rescue">
     <canvas width="220" height="120" id="rescue-portrait" aria-label="${chosen.name}"></canvas>
     <h2>${chosen.name} at the bridge</h2>
-    <p>${chosen.name} stays beside you after the other two return to Tamsin.</p>
+    <p>${save.companion==='emberfin'?'A young Emberfin emerges downstream and pauses beside you.':`${chosen.name} stays beside you as the other rescuers return to Tamsin.`}</p>
     <p>The Warden who placed the obedience card has vanished down the east road.</p>
     <p>On the back of your sister’s warning is a honeycomb seal. Tamsin recognizes it. Someone in Honey Pot knows where she went.</p>
     <button type="button" class="basic" id="companion-back">← Back to companions</button>
@@ -618,6 +691,45 @@ byId('start-new-game').onclick=()=>{
   menu.close();
   showAvatar();
 };
+const rosterButton=document.createElement('button');
+rosterButton.type='button';
+rosterButton.className='basic';
+rosterButton.textContent='Review companion roster';
+const roster=document.createElement('div');
+roster.className='companion-roster';
+roster.hidden=true;
+byId('menu-actions').append(rosterButton,roster);
+rosterButton.onclick=()=>{
+  const terrain=tile(save.position.x,save.position.y);
+  if(mode!=='world'||!save.companion||['water','gap','burrow'].includes(terrain)){
+    roster.hidden=false;roster.textContent='Return to dry land with your companion to review the roster.';return;
+  }
+  roster.hidden=!roster.hidden;
+  if(roster.hidden)return;
+  roster.replaceChildren(...Object.keys(companions).map(id=>{
+    const b=document.createElement('button');
+    b.type='button';b.className='basic';
+    const progress=companionProgress(save,id);
+    b.textContent=`${companionFor({...save,companion:id}).name} · Lv. ${progress.level}`;
+    b.disabled=id===save.companion;
+    b.onclick=()=>{
+      const old=save.companion;
+      save.companionBenchHealth={...save.companionBenchHealth,[old]:save.companionHealth};
+      save.companion=id;
+      save.companionHealth=save.companionBenchHealth[id]??null;
+      if(!Object.hasOwn(save.companionProgress??{},id)){
+        save.companionProgress={...save.companionProgress,[id]:progress};
+      }
+      companion=nearCompanion(save.position);
+      followTarget=companion;
+      store();menu.close();roster.hidden=true;
+      showWorld(`${companionFor(save).name} is active in the review roster.`);
+      offerEvolution();
+    };
+    return b;
+  }));
+};
+
 function resumeGame(){
   if(!save.player){
     if(Object.hasOwn(avatars,save.draftAvatar))showName();
@@ -635,6 +747,7 @@ function resumeGame(){
     const opponent=opponents.find(o=>o.id===save.pending&&!save.wins.includes(o.id));
     if(opponent)showReward(opponent);
   }else{
+    if(offerEvolution())return;
     const opponent=challengerAt(save.position,save);
     if(opponent)challenge(opponent,true);
   }
@@ -758,7 +871,7 @@ function shop(message=''){
       `<div class="shop-offer">${cardMarkup(id,{},true)}<button class="basic" data-buy="${id}" ${save.coins<price?'disabled':''}>Buy · ${price} coins</button></div>`).join('')}</div>`);
 }
 function clinic(message=''){
-  const friend=companions[save.companion];
+  const friend=companionFor(save);
   const hp=friend?Math.min(friend.hp,save.companionHealth??friend.hp):0;
   const recovered=save.playerHealth===maxPlayerHealth&&(!friend||hp===friend.hp);
   openService('Medical Center',`<p>${html(playerName())} · ${save.playerHealth}/${maxPlayerHealth} HP
